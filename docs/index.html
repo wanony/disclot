@@ -1,0 +1,571 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Disclot — Blood Discord webhook client and outbound dashboard</title>
+<meta name="description" content="Disclot is an 854-line Blood 0.0.24 Discord webhook REST client and dry-by-default outbound activity dashboard for three fixed example projects.">
+<meta property="og:title" content="Disclot">
+<meta property="og:description" content="Reusable Blood 0.0.24 Discord webhook create/edit REST client and dry-by-default outbound dashboard example. No bot token, Gateway, or listener.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://wanony.github.io/disclot/">
+<meta name="color-scheme" content="dark">
+<style>
+  :root {
+    --bg: #101218;
+    --surface: #181b24;
+    --surface-2: #202431;
+    --code-bg: #0a0c10;
+    --border: #2b3142;
+    --ink: #eef1f7;
+    --muted: #9da6ba;
+    --accent: #9aa8ff;
+    --accent-btn: #4752c4;
+    --accent-btn-hover: #3c46ad;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --max: 960px;
+  }
+
+  * { box-sizing: border-box; }
+  html {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.55;
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+
+  body { margin: 0; overflow-x: clip; }
+
+  .skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    background: var(--ink);
+    color: var(--bg);
+    padding: 0.6rem 1rem;
+    font-weight: 600;
+    z-index: 20;
+    text-decoration: none;
+  }
+  .skip-link:focus { left: 1rem; top: 1rem; }
+
+  a {
+    color: var(--ink);
+    text-decoration: underline;
+    text-decoration-color: #5c6680;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 3px;
+  }
+  a:hover { text-decoration-color: var(--ink); }
+  a:focus-visible, [tabindex="0"]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+    border-radius: 3px;
+  }
+
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 1.25rem; }
+
+  header {
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.25rem;
+    padding: 0.9rem 0;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    text-decoration: none;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    font-size: 0.98rem;
+  }
+  .brand-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-family: var(--mono);
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .badge {
+    display: inline-block;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid #353e63;
+    background: #171b2d;
+    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+  }
+  .nav-links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem 1.1rem;
+    font-size: 0.875rem;
+  }
+  .nav-links a { color: var(--muted); text-decoration: none; }
+  .nav-links a:hover, .nav-links a:focus-visible { color: var(--ink); text-decoration: underline; }
+
+  main { padding: 2.75rem 0 4rem; }
+
+  .hero { padding-bottom: 2.5rem; border-bottom: 1px solid var(--border); }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin: 0 0 0.75rem;
+  }
+  h1 {
+    font-size: clamp(1.9rem, 4.2vw, 2.7rem);
+    line-height: 1.12;
+    letter-spacing: -0.028em;
+    margin: 0 0 0.9rem;
+    font-weight: 700;
+    max-width: 24ch;
+  }
+  .lead {
+    font-size: 1.05rem;
+    color: var(--muted);
+    max-width: 65ch;
+    margin: 0 0 1.4rem;
+  }
+  .lead strong { color: var(--ink); font-weight: 600; }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    margin: 0 0 1.4rem;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.58rem 1rem;
+    border-radius: 6px;
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+  }
+  .btn:hover { background: var(--surface-2); text-decoration: none; }
+  .btn-primary {
+    background: var(--accent-btn);
+    border-color: #5b67db;
+    color: #ffffff;
+  }
+  .btn-primary:hover { background: var(--accent-btn-hover); }
+
+  .status-note {
+    background: #1b1912;
+    border: 1px solid #4d4122;
+    border-radius: 8px;
+    padding: 0.9rem 1.05rem;
+    font-size: 0.9rem;
+    color: #f1dfba;
+    margin: 0;
+    max-width: 72ch;
+  }
+  .status-note strong { color: #f6e7c4; }
+
+  section {
+    padding: 2.35rem 0;
+    border-bottom: 1px solid var(--border);
+  }
+  section:last-of-type { border-bottom: 0; padding-bottom: 0.5rem; }
+
+  h2 {
+    font-size: 1.32rem;
+    letter-spacing: -0.02em;
+    margin: 0 0 0.45rem;
+    font-weight: 650;
+  }
+  h3 {
+    font-size: 0.98rem;
+    margin: 0 0 0.35rem;
+    font-weight: 650;
+    color: var(--ink);
+  }
+  .section-intro {
+    color: var(--muted);
+    margin: 0 0 1.25rem;
+    max-width: 68ch;
+    font-size: 0.95rem;
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  @media (max-width: 720px) {
+    .grid-2 { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .panel {
+    min-width: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1rem 1.1rem;
+  }
+  .panel p { margin: 0; font-size: 0.9rem; color: var(--muted); }
+  .panel p + p { margin-top: 0.55rem; }
+  .panel strong { color: var(--ink); font-weight: 600; }
+
+  ul.clean {
+    margin: 0;
+    padding-left: 1.15rem;
+    color: var(--muted);
+    font-size: 0.92rem;
+  }
+  ul.clean li + li { margin-top: 0.42rem; }
+  ul.clean strong { color: var(--ink); font-weight: 600; }
+
+  pre {
+    margin: 0.9rem 0 0;
+    padding: 0.95rem 1rem;
+    background: var(--code-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 0.83rem;
+    line-height: 1.5;
+    color: #e6eaf2;
+  }
+  code {
+    font-family: var(--mono);
+    font-size: 0.86em;
+    color: #e2e7f3;
+    overflow-wrap: anywhere;
+  }
+  pre code { font-size: inherit; color: inherit; overflow-wrap: normal; }
+
+  .payload-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1rem 1.1rem;
+    margin-bottom: 1rem;
+  }
+  .payload-label {
+    font-family: var(--mono);
+    font-size: 0.76rem;
+    color: var(--accent);
+    margin: 0 0 0.25rem;
+  }
+
+  .table-wrap {
+    margin-top: 1rem;
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    min-width: 520px;
+    font-size: 0.9rem;
+  }
+  caption {
+    text-align: left;
+    padding: 0.7rem 1rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-2);
+  }
+  th, td {
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
+  thead th {
+    font-size: 0.8rem;
+    color: var(--muted);
+    font-weight: 600;
+    background: var(--surface);
+  }
+  tbody th { font-weight: 500; color: var(--ink); }
+  tbody td { color: var(--muted); }
+  .num {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .note-small {
+    margin: 0.75rem 0 0;
+    font-size: 0.84rem;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  footer {
+    border-top: 1px solid var(--border);
+    padding: 1.5rem 0 2.25rem;
+    color: var(--muted);
+    font-size: 0.84rem;
+  }
+  .foot-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0.65rem 1.25rem;
+  }
+  .foot-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem 1rem;
+  }
+  .foot-links a { color: var(--muted); }
+  .foot-links a:hover { color: var(--ink); }
+</style>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="#top">
+      <span class="brand-mark" aria-hidden="true">dc</span>
+      <span>Disclot</span>
+      <span class="badge">dry by default</span>
+    </a>
+    <nav class="nav-links" aria-label="Primary">
+      <a href="#preview">Preview</a>
+      <a href="#client">Client</a>
+      <a href="#dashboard">Dashboard</a>
+      <a href="#limits">Limits</a>
+      <a href="https://github.com/wanony/disclot">GitHub</a>
+      <a href="https://portfolio.wanony.dev/">wanony</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main" class="wrap">
+  <section id="top" class="hero">
+    <p class="eyebrow">macOS · Blood 0.0.24 (e480e909) · 854 lines · Source only</p>
+    <h1>Blood Discord webhook client and outbound activity dashboard.</h1>
+    <p class="lead">
+      Disclot combines a reusable <strong>Discord webhook create/edit REST client</strong> with an example
+      <strong>outbound-only dashboard</strong> that runs one poll per invocation. Dry by default, with no
+      listener, bot account, model calls, scheduling, or transcript ingestion.
+    </p>
+
+    <div class="actions">
+      <a class="btn btn-primary" href="#preview">See redacted preview</a>
+      <a class="btn" href="https://github.com/wanony/disclot">View source on GitHub</a>
+      <a class="btn" href="#build">Build locally</a>
+    </div>
+
+    <div class="status-note" role="note">
+      <strong>Scope &amp; verification status.</strong>
+      Dry-run preview, baseline persistence, and unchanged-poll suppression were verified locally on macOS. The example dashboard covers three fixed public project names (<code>Bleets</code>, <code>BleedBar</code>, <code>Rollout</code>) and is not a general source configurator. No real Discord delivery, credentials, or channel permissions have been tested yet, no live Discord screenshots exist yet, and no open-source license has been selected.
+    </div>
+  </section>
+
+  <section id="preview">
+    <h2>Redacted dry-run preview</h2>
+    <p class="section-intro">
+      Observed locally on 30 December 2026 using <code>.local/disclot --preview</code> and separate ordinary invocations. Preview prints one latest observation per source without advancing state; ordinary runs save a baseline on the initial invocation and simulate subsequent changes without reading webhook credentials. No live Discord screenshot is available yet, and none is fabricated here.
+    </p>
+
+    <div class="payload-box">
+      <p class="payload-label">Sample redacted dry-run payload (mentions and embeds suppressed)</p>
+      <pre><code>{"content":"2026-12-30T13:15:57.050Z · Bleets · Agent session · finished · gpt-6.3-astra &lt;T3 thread redacted&gt;","allowed_mentions":{"parse":[]},"flags":4}</code></pre>
+      <p class="note-small">
+        Timestamps are source updates. Separate dry invocations printed <code>Baseline saved</code> and, on an unchanged poll, <code>0 planned deliveries</code>.
+      </p>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Four observations in preview (30 Dec 2026)</h3>
+        <ul class="clean">
+          <li><strong>Bleets (T3 CLI):</strong> latest redacted session across 3 listed threads.</li>
+          <li><strong>BleedBar (release):</strong> <a href="https://github.com/wanony/bleedbar/releases/tag/v0.1.2">BleedBar v0.1.2</a> latest stable release.</li>
+          <li><strong>Rollout (Actions):</strong> <a href="https://github.com/wanony/rollout-tcg/actions/runs/52599251592/attempts/1">passed run 52599251592</a> across 10 runs read.</li>
+          <li><strong>Rollout (PRs):</strong> <a href="https://github.com/wanony/rollout-tcg/pull/25">open PR 25</a> across 10 pull requests read.</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <h3>Build &amp; test evidence</h3>
+        <ul class="clean">
+          <li><strong><code>blood check</code>:</strong> passed with Blood <code>0.0.24</code> (<code>e480e909</code>).</li>
+          <li><strong><code>blood lint</code>:</strong> zero lint findings.</li>
+          <li><strong><code>BLOOD_NO_VERDICT_CACHE=1 blood test</code>:</strong> 14 uncached tests passed.</li>
+          <li><strong><code>otool -L .local/disclot</code>:</strong> links only <code>libSystem.B.dylib</code>.</li>
+          <li><strong>Webhook coverage:</strong> fake HTTP callback exercises preflight, create, edit, retries, and rejection. Agent transitions, recovery, and dashboard edits use synthetic evidence.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="client">
+    <h2>Architecture &amp; reusable client</h2>
+    <p class="section-intro">
+      The entire 854-line workspace is written in Blood <code>0.0.24</code> with no user-written C, Swift, or Python bridge. As an alpha toolchain, Blood is not relied on for TLS or cryptography; HTTPS runs through system <code>curl</code>.
+    </p>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Reusable <code>disclot</code> package</h3>
+        <p>
+          Located in <code>discord/</code> with no dashboard dependency. Add it as a workspace member with <code>Dep { name: "disclot", caps: [.Process, .Clock] }</code> and call <code>disclot.send</code> inside a function with <code>Process</code> and <code>Clock</code> access:
+        </p>
+        <pre><code>let posted = disclot.send(hook, .Create, "Build started")?
+let edited = disclot.send(hook, .Edit(posted.id.clone()), "Build passed")?</code></pre>
+        <p style="margin-top:0.65rem;">
+          Validates IDs and token syntax, preflights webhook type, guild, channel, and ID, requests <code>wait=true</code> on create, verifies returned channel and edited message ID, and suppresses mentions and embeds.
+        </p>
+      </div>
+      <div class="panel">
+        <h3>System <code>curl</code> transport boundary</h3>
+        <ul class="clean">
+          <li>Invokes <code>/usr/bin/env -i /usr/bin/curl</code> with <code>-q</code> and a cleared environment.</li>
+          <li>Passes URL and escaped JSON via curl config on stdin: no shell, no token in <code>argv</code>, no response logging, no credential environment variables.</li>
+          <li>HTTPS only (constructs only <code>api.github.com</code> and <code>discord.com</code>), no redirect following, default certificate and hostname checks, 5s connect / 15s total limits.</li>
+          <li>Retries HTTP <code>429</code> and <code>5xx</code> up to 3 attempts with bounded exponential backoff and numeric <code>Retry-After</code> or JSON <code>retry_after</code>. Delays over 30s stop the poll.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Blood workspace line counts">
+      <table>
+        <caption>Clean snapshot file layout (854 lines total across workspace, client, and example dashboard)</caption>
+        <thead>
+          <tr>
+            <th scope="col">File</th>
+            <th scope="col">Role</th>
+            <th scope="col" class="num">Lines</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <th scope="row"><code>workspace.blood</code></th>
+            <td>Pins Blood <code>0.0.24</code> with <code>discord</code> and <code>core</code> members</td>
+            <td class="num">4</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>discord/package.blood</code>, <code>client.blood</code>, <code>client_tests.blood</code></th>
+            <td>Reusable <code>disclot</code> webhook REST client and unit tests</td>
+            <td class="num">256</td>
+          </tr>
+          <tr>
+            <th scope="row"><code>core/package.blood</code>, <code>main.blood</code>, <code>sources.blood</code>, <code>journal.blood</code>, <code>journal_tests.blood</code></th>
+            <td>Example outbound dashboard, CLI/REST parsers, routing, atomic state, and tests</td>
+            <td class="num">594</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="note-small">
+      Credit to the MIT <a href="https://github.com/anomalyco/blood-discord-bot/blob/main/client.blood">anomalyco/blood-discord-bot</a> client for the host <code>curl</code> stdin design. <a href="https://github.com/ayoubboto/discord-blood">discord-blood</a> is a broader existing SDK. Neither project is vendored.
+    </p>
+  </section>
+
+  <section id="dashboard">
+    <h2>Example dashboard &amp; state</h2>
+    <p class="section-intro">
+      The included dashboard monitors three fixed public project names (<code>Bleets</code>, <code>BleedBar</code>, <code>Rollout</code>) and is intended as a concrete example rather than a universal configurator.
+    </p>
+
+    <div class="grid-2">
+      <div class="panel">
+        <h3>Read-only sources</h3>
+        <ul class="clean">
+          <li><strong>T3 CLI:</strong> runs only <code>thread list --project ../bleets --json</code>. No SQLite, <code>thread show</code>, or message reads. Titles are discarded; live output uses opaque T3 links, dry output redacts them.</li>
+          <li><strong>Anonymous GitHub REST:</strong> verifies public visibility and exact names for <code>wanony/bleets</code>, <code>wanony/bleedbar</code>, and <code>wanony/rollout-tcg</code> (6 requests per full poll). Shares the 60-request-per-hour IP limit; HTTP <code>403</code> stops without advancing cursors.</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <h3>Routing &amp; fail-closed state</h3>
+        <ul class="clean">
+          <li><code>routes.json</code> maps project/topic pairs to lowercase destination aliases (checked-in example routes all topics to <code>preview</code>). Dashboards create once on change and edit that message thereafter.</li>
+          <li>Private <code>.local</code> stores lock, separate dry/live state, watermarks, receipts, and dashboard IDs via atomic mode <code>0600</code> writes. Route or binding changes fail closed.</li>
+          <li>Snapshot polling can miss intermediate states; caps fan-out at 5 changed events per poll plus dashboard refreshes, retaining the last 500 cursors and 500 receipts.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="build">
+    <h2>Build &amp; preview on macOS</h2>
+    <p class="section-intro">
+      Run from the checkout root with installed Blood <code>0.0.24</code> (tested vintage <code>e480e909</code>), macOS system <code>curl</code>, and sibling <code>../bleets</code> for the example T3 checkout.
+    </p>
+    <pre><code>./verify.sh
+.local/disclot --preview
+.local/disclot
+.local/disclot</code></pre>
+    <p class="note-small">
+      <code>./verify.sh</code> creates a private <code>.local</code> directory, runs <code>blood check</code>, <code>blood lint</code>, uncached <code>blood test</code>, builds <code>dashboard.main</code>, and prints <code>otool -L .local/disclot</code>. The application trusts the local checkout, executable paths, compiler, macOS, and certificate store.
+    </p>
+  </section>
+
+  <section id="limits">
+    <h2>Not tested, not implemented &amp; license</h2>
+    <div class="grid-2" style="margin-top:0.85rem;">
+      <div class="panel">
+        <h3>Current gaps &amp; non-goals</h3>
+        <ul class="clean">
+          <li><strong>No real Discord delivery tested:</strong> live credentials, channel permissions, and live transitions remain unverified.</li>
+          <li><strong>No inbound or Gateway features:</strong> no bot token, inbound commands, guild membership inspection, or conversation reads.</li>
+          <li><strong>No automation or media:</strong> no scheduling, background daemon, model calls, transcript ingestion, image attachments, or live screenshots yet.</li>
+          <li><strong>GitHub language stats:</strong> GitHub's language sidebar omits Blood.</li>
+        </ul>
+      </div>
+      <div class="panel">
+        <h3>Distribution &amp; license</h3>
+        <p>
+          <strong>No open-source or redistribution license has been selected.</strong>
+        </p>
+        <p>
+          This public repository is a clean source snapshot published for inspection only. Original experimental history, local state, and webhook credentials are excluded.
+        </p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot-row">
+    <span>Disclot · dry-by-default Blood utility by <a href="https://portfolio.wanony.dev/">wanony</a></span>
+    <div class="foot-links">
+      <a href="https://github.com/wanony/disclot">GitHub</a>
+      <a href="https://portfolio.wanony.dev/">Portfolio</a>
+    </div>
+  </div>
+</footer>
+</body>
+</html>
