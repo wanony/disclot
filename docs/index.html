@@ -264,6 +264,8 @@
     overflow-wrap: anywhere;
   }
   pre code { font-size: inherit; color: inherit; overflow-wrap: normal; }
+  pre.wrap-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+  pre.wrap-code code { overflow-wrap: anywhere; }
 
   .payload-box {
     background: var(--surface);
@@ -401,7 +403,7 @@
 
     <div class="payload-box">
       <p class="payload-label">Sample redacted dry-run payload (mentions and embeds suppressed)</p>
-      <pre><code>{"content":"2026-12-30T13:15:57.050Z · Bleets · Agent session · finished · gpt-6.3-astra &lt;T3 thread redacted&gt;","allowed_mentions":{"parse":[]},"flags":4}</code></pre>
+      <pre class="wrap-code"><code>{"content":"2026-12-30T13:15:57.050Z · Bleets · Agent session · finished · gpt-6.3-astra &lt;T3 thread redacted&gt;","allowed_mentions":{"parse":[]},"flags":4}</code></pre>
       <p class="note-small">
         Timestamps are source updates. Separate dry invocations printed <code>Baseline saved</code> and, on an unchanged poll, <code>0 planned deliveries</code>.
       </p>
@@ -442,7 +444,7 @@
         <p>
           Located in <code>discord/</code> with no dashboard dependency. Add it as a workspace member with <code>Dep { name: "disclot", caps: [.Process, .Clock] }</code> and call <code>disclot.send</code> inside a function with <code>Process</code> and <code>Clock</code> access:
         </p>
-        <pre><code>let posted = disclot.send(hook, .Create, "Build started")?
+        <pre class="wrap-code"><code>let posted = disclot.send(hook, .Create, "Build started")?
 let edited = disclot.send(hook, .Edit(posted.id.clone()), "Build passed")?</code></pre>
         <p style="margin-top:0.65rem;">
           Validates IDs and token syntax, preflights webhook type, guild, channel, and ID, requests <code>wait=true</code> on create, verifies returned channel and edited message ID, and suppresses mentions and embeds.
