@@ -2,6 +2,8 @@
 
 A Blood Discord webhook REST client and a private engineering dashboard. One outbound poll per invocation. Dry by default. No listener, bot account, model calls, scheduling or transcript ingestion.
 
+**Project page:** [wanony.github.io/disclot](https://wanony.github.io/disclot/)
+
 ## Build and preview on macOS
 
 Run from the checkout root with the installed Blood 0.0.24 (tested vintage e480e909). The workspace and verification script pin that version. No compiler upgrade, Python, package installation, native adapter or server is needed.
