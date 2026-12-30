@@ -1,0 +1,151 @@
+namespace dashboard
+
+struct Item {
+    source: str
+    key: str
+    project: str
+    status: str
+    at: str
+    detail: str
+    link: str
+}
+
+fn ensure(ok: bool) fails { disclot.Rejected } {
+    if !ok { fail disclot.Rejected {} }
+}
+
+fn stamp(value: str) -> str fails { disclot.Rejected } {
+    ensure(value.len() == 20 || value.len() == 24)?
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if i == value.len()-1 { ensure(b == 'Z')? }
+        else if i == 4 || i == 7 { ensure(b == '-')? }
+        else if i == 10 { ensure(b == 'T')? }
+        else if i == 13 || i == 16 { ensure(b == ':')? }
+        else if i == 19 { ensure(b == '.')? }
+        else { ensure(b >= '0' && b <= '9')? }
+    }
+    value.clone()
+}
+
+fn uuid(s: str) -> bool {
+    if s.len() != 36 { return false }
+    for i in 0..36 {
+        let b = s.byte(i)
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return false }
+        } else if !(b >= 'a' && b <= 'f' || b >= '0' && b <= '9') { return false }
+    }
+    true
+}
+
+fn agent(c: std.json.Cursor) -> Item fails { disclot.Rejected, std.json.Bad } {
+    let id = c.field("threadId")?.as_str()?.split(":")
+    ensure(id.len() == 2 && id[0] == "mcp" && uuid(id[1]))?
+    let link = c.field("link")?.as_str()?
+    let parts = link.split("/")
+    ensure(parts.len() == 6 && link.starts_with("https://app.t3.codes/threads/") && uuid(parts[4]) && parts[5] == "mcp%3A${id[1]}")?
+    let key = c.field("latestRunId")?.as_str()?
+    let run = key.split(":")
+    ensure(run.len() == 5 && key.starts_with("run:thread:${parts[5]}:ordinal:") && disclot.digits(run[4]))?
+    let model = c.field("model")?.as_str()?
+    let detail = match model {
+        "gpt-6.3-astra" | "gpt-6" | "gpt-5.5" | "gpt-5.4" | "gpt-5.3-codex" => " · ${model}",
+        _ => "",
+    }
+    let state = c.field("status")?.as_str()?
+    ensure(normalize("agent", state).is_some())?
+    let status = if c.field("waitingForInput")?.as_bool()? { "waiting" } else { state.clone() }
+    Item { source: "agent", project: "Bleets", key, status, detail, link, at: stamp(c.field("updatedAt")?.as_str()?)? }
+}
+
+fn github_item(source: str, c: std.json.Cursor) -> Item fails { disclot.Rejected, std.json.Bad } {
+    if source == "release" {
+        let tag = c.field("tag_name")?.as_str()?
+        ensure(!c.field("draft")?.as_bool()? && !c.field("prerelease")?.as_bool()? && tag.starts_with("v") && tag.len() <= 18)?
+        let nums = tag[1..tag.len()].clone().split(".")
+        ensure(nums.len() == 3 && disclot.digits(nums[0]) && disclot.digits(nums[1]) && disclot.digits(nums[2]))?
+        let id = c.field("id")?.as_u64()?
+        ensure(id > 0)?
+        return Item { source: "release", project: "BleedBar", key: "${id}", status: "published", detail: " · ${tag}",
+            link: "https://github.com/wanony/bleedbar/releases/tag/${tag}", at: stamp(c.field("published_at")?.as_str()?)? }
+    }
+    let at = stamp(c.field("updated_at")?.as_str()?)?
+    if source == "pr" {
+        let n = c.field("number")?.as_u64()?
+        let state = c.field("state")?.as_str()?
+        ensure(n > 0 && (state == "open" || state == "closed"))?
+        let status = if c.field("merged_at")?.kind()? == .Null { state.clone() } else {
+            ensure(state == "closed")?
+            let _ = stamp(c.field("merged_at")?.as_str()?)?
+            "merged"
+        }
+        return Item { source: "pr", project: "Rollout", key: "${n}", status, at, detail: " · #${n}",
+            link: "https://github.com/wanony/rollout-tcg/pull/${n}" }
+    }
+    ensure(source == "ci" && c.field("repository")?.field("full_name")?.as_str()? == "wanony/rollout-tcg")?
+    let n = c.field("id")?.as_u64()?
+    let a = c.field("run_attempt")?.as_u64()?
+    ensure(n > 0 && a > 0)?
+    let state = c.field("status")?.as_str()?
+    let status = if state == "completed" {
+        let result = c.field("conclusion")?.as_str()?
+        ensure(result != "queued" && result != "in_progress" && normalize("ci", result).is_some())?
+        result.clone()
+    } else {
+        ensure(state == "queued" || state == "in_progress")?
+        c.field("conclusion")?.as_null()?
+        state.clone()
+    }
+    Item { source: "ci", project: "Rollout", key: "${n}/${a}", status, at, detail: "",
+        link: "https://github.com/wanony/rollout-tcg/actions/runs/${n}/attempts/${a}" }
+}
+
+fn verify_repo(name: str) needs { std.sys.Process } fails { disclot.Rejected, std.sys.IoError, std.json.Bad } {
+    let raw = disclot.github("/repos/wanony/${name}")?
+    let repo = std.json.Cursor.new(raw)
+    ensure(repo.field("full_name")?.as_str()? == "wanony/${name}" && !repo.field("private")?.as_bool()? && repo.field("visibility")?.as_str()? == "public")?
+}
+
+fn latest_release() -> Item needs { std.sys.Process } fails { disclot.Rejected, std.sys.IoError, std.json.Bad } {
+    verify_repo("bleedbar")?
+    let release = disclot.github("/repos/wanony/bleedbar/releases/latest")?
+    github_item("release", std.json.Cursor.new(release))?
+}
+
+fn collect(home: str, pin: str) -> Vec<Item> needs { std.sys.Process } fails { disclot.Rejected, std.sys.IoError, std.sys.Nonzero, std.json.Bad } {
+    verify_repo("bleets")?
+    verify_repo("rollout-tcg")?
+    let cmd = std.sys.command("${home}/.local/bin/t3")
+    for a in ["thread", "list", "--project", "../bleets", "--json"] { std.sys.arg(mut cmd, a) }
+    std.sys.timeout(mut cmd, 20000000000)
+    let result = std.sys.Process.run(cmd)?
+    ensure(!result.timed_out)?
+    let items: Vec<Item> = []
+    read_rows(mut items, "agent", result.stdout, pin)?
+    items.push(latest_release()?)
+    read_rows(mut items, "ci", disclot.github("/repos/wanony/rollout-tcg/actions/runs?per_page=10")?, "")?
+    read_rows(mut items, "pr", disclot.github("/repos/wanony/rollout-tcg/pulls?state=all&sort=updated&direction=desc&per_page=10")?, "")?
+    items.sort_by { a, b => std.text.cmp(a.at, b.at) }
+    move items
+}
+
+fn read_rows(mut items: Vec<Item>, source: str, data: str, pin: str) fails { disclot.Rejected, std.json.Bad } {
+    let root = std.json.Cursor.new(data)
+    let rows = if source == "ci" { root.field("workflow_runs")? } else { root }
+    let count: u64 = 0
+    while rows.next_elem()? is .Some(row) {
+        if source == "agent" {
+            if row.field("latestRunId")?.kind()? == .Null { continue }
+            if !pin.is_empty() { ensure(row.field("projectId")?.as_str()? == pin)? }
+            items.push(agent(row)?)
+        } else { items.push(github_item(source, row)?) }
+        count += 1
+        if count == 10 { break }
+    }
+}
+
+fn line(e: Item, redact: bool) -> str {
+    let url = if redact && e.source == "agent" { "T3 thread redacted" } else { e.link.clone() }
+    "${e.at} · ${e.project} · ${render(e.source, e.status)}${e.detail} <${url}>"
+}

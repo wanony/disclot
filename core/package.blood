@@ -1,0 +1,5 @@
+Package {
+    name: "dashboard"
+    entry: "dashboard.main"
+    deps: [Dep { name: "disclot", caps: [.Process, .Clock] }]
+}

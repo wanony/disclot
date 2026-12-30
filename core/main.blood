@@ -1,0 +1,186 @@
+namespace dashboard
+
+@derive(Copy)
+enum Event {
+    Agent,
+    Pipeline,
+    Release,
+    Pull,
+}
+
+fn normalize(source: str, state: str) -> Option<Event> {
+    match (source, state) {
+        ("agent", "starting") | ("agent", "running") | ("agent", "completed") |
+        ("agent", "failed") | ("agent", "waiting") | ("agent", "interrupted") => .Some(.Agent),
+        ("ci", "queued") | ("ci", "in_progress") | ("ci", "success") |
+        ("ci", "failure") | ("ci", "cancelled") | ("ci", "timed_out") |
+        ("ci", "skipped") | ("ci", "action_required") => .Some(.Pipeline),
+        ("release", "published") => .Some(.Release),
+        ("pr", "open") | ("pr", "closed") | ("pr", "merged") => .Some(.Pull),
+        _ => .None,
+    }
+}
+
+fn render(source: str, state: str) -> str {
+    let event = normalize(source, state)
+    let label = match event {
+        .Some(.Agent) => "Agent session",
+        .Some(.Pipeline) => "Pipeline",
+        .Some(.Release) => "Release",
+        .Some(.Pull) => "Pull request",
+        .None => return "",
+    }
+    let status = match state {
+        "starting" => "started",
+        "completed" => "finished",
+        "waiting" | "action_required" => "needs input",
+        "in_progress" => "running",
+        "failure" => "failed",
+        "success" => "passed",
+        "timed_out" => "timed out",
+        _ => state,
+    }
+    "${label} · ${status}"
+}
+
+
+test "source specific states" {
+    assert render("agent", "completed") == "Agent session · finished"
+    assert render("ci", "failure") == "Pipeline · failed"
+    assert render("agent", "failure") == ""
+    assert render("unknown", "running") == ""
+}
+
+test "workflow transitions" {
+    assert render("agent", "starting") == "Agent session · started"
+    assert render("agent", "running") == "Agent session · running"
+    assert render("agent", "waiting") == "Agent session · needs input"
+    assert render("agent", "failed") == "Agent session · failed"
+    assert render("ci", "queued") == "Pipeline · queued"
+    assert render("ci", "in_progress") == "Pipeline · running"
+    assert render("release", "published") == "Release · published"
+    assert render("pr", "merged") == "Pull request · merged"
+}
+
+@derive(std.Json)
+struct Binding {
+    destination: str
+    guild: str
+    channel: str
+    id: str
+    token: str
+    owner_only_verified: bool
+}
+
+fn webhook(b: Binding) -> disclot.Webhook {
+    disclot.Webhook { id: b.id.clone(), channel: b.channel.clone(), guild: b.guild.clone(), token: b.token.clone() }
+}
+
+fn scope_for(routes: Vec<Route>, bindings: Vec<Binding>) -> str fails { disclot.Rejected } {
+    let scope = std.json.encode(routes)
+    let names: Vec<str> = []
+    let channels: Vec<str> = []
+    for b in bindings {
+        ensure(disclot.snow(b.id) && disclot.snow(b.guild) && disclot.snow(b.channel))?
+        ensure(b.owner_only_verified && !names.contains(b.destination) && !channels.contains(b.channel))?
+        ensure(routes.any { r => r.destination == b.destination })?
+        names.push(b.destination.clone())
+        channels.push(b.channel.clone())
+        scope.push(":${b.destination}:${b.guild}:${b.channel}:${b.id}")
+    }
+    for r in routes { ensure(names.contains(r.destination))? }
+    move scope
+}
+
+fn dispatch(posts: Vec<Post>, bindings: Vec<Binding>, mut state: State, path: str, preview: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, disclot.Rejected, std.json.Bad } {
+    for p in posts {
+        if !preview && state.receipts.contains(p.identity) { continue }
+        let id = ""
+        if !p.board.is_empty() {
+            for b in state.boards { if b.project == p.board { id = b.message.clone() } }
+        }
+        let message = "simulated"
+        if bindings.is_empty() {
+            let verb = if id.is_empty() { "POST" } else { "PATCH" }
+            std.sys.Stdio.write_out("${p.destination} ${verb} ${disclot.payload(p.content)?}\n")?
+        } else {
+            let found = false
+            for b in bindings {
+                if b.destination == p.destination {
+                    let action: disclot.Action = if id.is_empty() { .Create } else { .Edit(id.clone()) }
+                    message = disclot.send(webhook(b), action, p.content)?.id.clone()
+                    found = true
+                }
+            }
+            ensure(found)?
+        }
+        if !preview {
+            if !p.board.is_empty() && id.is_empty() { state.boards.push(Board { project: p.board.clone(), message }) }
+            state.receipts.push(p.identity.clone())
+            save(path, state)?
+        }
+    }
+}
+
+fn run(mode: str) needs { std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock }
+    fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, disclot.Rejected, std.json.Bad } {
+    let test_one = mode == "--test-one"
+    let live = mode == "--live" || test_one
+    let preview = mode == "--preview"
+    ensure(live || preview || mode.is_empty())?
+    let routes = std.json.decode<Vec<Route>>(std.sys.Fs.read_regular_bounded_nofollow("routes.json", 8192)?.to_str()?)?
+    validate(routes)?
+    let bindings: Vec<Binding> = if live {
+        let input = std.sys.Stdio.stdin_stat()
+        if input is .Some(info) {
+            ensure(info.kind == .File && info.mode % 64 == 0)?
+        } else { fail disclot.Rejected {} }
+        std.json.decode<Vec<Binding>>(std.sys.Stdio.read_all_bytes(16384)?.to_str()?)?
+    } else { [] }
+    let scope = if live { scope_for(routes, bindings)? } else { std.json.encode(routes) }
+    let path = if live { ".local/live-state.json" } else { ".local/dry-state.json" }
+    let state = load(if preview { ".local/preview-unused" } else { path }, scope)?
+    if test_one {
+        ensure(!state.tested && bindings.len() == 1)?
+        ensure(routes.any { r => r.project == "BleedBar" && r.topic == "dashboard" })?
+        let release = latest_release()?
+        let _ = disclot.send(webhook(bindings[0]), .Create, "Test · ${line(release, false)}")?
+        state.tested = true
+        save(path, state)?
+        return
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    ensure(home.starts_with("/") && std.sys.Fs.lstat("../bleets")?.kind == .Dir)?
+    let pin = if live {
+        let id = std.sys.Fs.read_regular_bounded_nofollow(".local/bleets-project", 64)?.to_str()?.trim()
+        ensure(uuid(id))?
+        id.clone()
+    } else { "" }
+    let items = collect(home, pin)?
+    ensure(!items.is_empty())?
+    let posts = plan(items, routes, state, preview, !live)
+    dispatch(posts, bindings, mut state, path, preview)?
+    if !preview {
+        let baseline = !state.ready
+        advance(mut state, items)
+        save(path, state)?
+        std.sys.Stdio.write_out(if baseline { "Baseline saved\n" } else { "${posts.len()} planned deliveries\n" })?
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock } {
+    try {
+        let args = std.os.args()
+        let dir = std.sys.Fs.lstat(".local")?
+        ensure(dir.kind == .Dir && dir.mode % 64 == 0)?
+        ensure(args.len() <= 1)?
+        let mode = if args.is_empty() { "" } else { args[0].clone() }
+        std.sys.Fs.with_lock(".local/journal.lock", .Exclusive, { => run(mode)? })?
+        0
+    } catch { _ => {
+        std.sys.Stdio.eprintln("Disclot stopped. Check mode, source schemas, routes, state and transport. Details withheld.")
+        1
+    } }
+}

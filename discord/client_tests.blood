@@ -1,0 +1,90 @@
+namespace disclot
+
+fn fixture() -> Webhook {
+    Webhook { id: "111111111111111111", channel: "222222222222222222",
+        guild: "333333333333333333", token: "SENTINEL_Synthetic_Not_A_Credential" }
+}
+
+fn success(step: u64) -> Response {
+    let body = if step == 0 {
+        r#"{"id":"111111111111111111","channel_id":"222222222222222222","guild_id":"333333333333333333","type":1}"#
+    } else {
+        r#"{"id":"444444444444444444","channel_id":"222222222222222222"}"#
+    }
+    Response { status: 200, body, retry: "" }
+}
+
+test "create waits for response and escapes curl directives" {
+    let data = config(fixture(), .Create, "@everyone \"\nlocation\n")?
+    assert data.starts_with("url = \"https://discord.com/api/v10/webhooks/")
+    assert data.contains("?wait=true")
+    assert data.contains("request = \"POST\"")
+    assert !data.contains("\nlocation")
+    let text = payload("@everyone")?
+    assert text.contains("\"parse\":[]")
+    assert !text.contains("SENTINEL")
+}
+
+test "webhook token and message cannot inject paths or curl config" {
+    let h = fixture()
+    assert (config(h, .Edit("../evil"), "x") ?? "") == ""
+    h.token.push("\nlocation")
+    assert (config(h, .Create, "x") ?? "") == ""
+}
+
+test "simulated edit retries a 429 then 503" {
+    provide { std.sys.Clock.Fixed } {
+        let message = perform(fixture(), .Edit("444444444444444444"), "safe", { input, step =>
+            if step == 0 { assert !input.contains("safe") }
+            else { assert input.contains("PATCH") && input.contains("/messages/444444444444444444") }
+            match step {
+                1 => Response { status: 429, body: "", retry: "2.5" },
+                2 => Response { status: 503, body: "", retry: "" },
+                _ => success(step),
+            }
+        })?
+        assert message.id == "444444444444444444"
+    }
+}
+
+test "rate limit and nonretryable errors" {
+    let r = parse("{\"retry_after\":2.5}\n__DISCLOT_HTTP__429\n__DISCLOT_HTTP__")?
+    assert delay(r, 0)? == 2500
+    assert (delay(r, 2) ?? -1) == -1
+    r.retry = "31"
+    assert (delay(r, 0) ?? -1) == -1
+    for code in [302u64, 401, 403] {
+        r.status = code
+        r.retry = ""
+        assert (delay(r, 0) ?? -1) == -1
+    }
+}
+
+test "reject wrong guild before posting" {
+    provide { std.sys.Clock.Fixed } {
+        let h = fixture()
+        h.guild = "999999999999999999"
+        let ok = try {
+            let _ = perform(h, .Create, "safe", { _, step =>
+                assert step == 0
+                success(step)
+            })?
+            true
+        } catch { Rejected {} => false, _ => ? }
+        assert !ok
+    }
+}
+
+test "simulated create checks response channel" {
+    provide { std.sys.Clock.Fixed } {
+        let msg = perform(fixture(), .Create, "safe", { _, step => success(step) })?
+        assert msg.channel == fixture().channel
+        let wrong = fixture()
+        wrong.channel = "555555555555555555"
+        let ok = try {
+            let _ = check(wrong, success(1), false)?
+            true
+        } catch { Rejected {} => false, _ => ? }
+        assert !ok
+    }
+}

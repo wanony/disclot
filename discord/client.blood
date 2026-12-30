@@ -1,0 +1,162 @@
+namespace disclot
+
+@derive(Copy)
+pub struct Rejected {}
+
+pub struct Webhook {
+    pub id: str
+    pub token: str
+    pub channel: str
+    pub guild: str
+}
+
+pub enum Action {
+    Create,
+    Edit(str),
+}
+
+pub struct Message {
+    pub id: str
+    pub channel: str
+}
+
+pub struct Response {
+    pub status: u64
+    pub body: str
+    pub retry: str
+}
+
+pub fn digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return false }
+    }
+    true
+}
+
+pub fn snow(s: str) -> bool {
+    s.len() >= 17 && s.len() <= 20 && digits(s) && !s.starts_with("0")
+}
+
+priv fn base(h: Webhook) -> str fails { Rejected } {
+    if !snow(h.id) || !snow(h.channel) || !snow(h.guild) || h.token.len() < 30 || h.token.len() > 200 {
+        fail Rejected {}
+    }
+    for i in 0..h.token.len() {
+        let b = h.token.byte(i)
+        if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '-' || b == '_') {
+            fail Rejected {}
+        }
+    }
+    "https://discord.com/api/v10/webhooks/${h.id}/${h.token}"
+}
+
+pub fn payload(content: str) -> str fails { Rejected } {
+    if content.is_empty() || content.len() > 1900 { fail Rejected {} }
+    "{\"content\":${std.json.encode(content)},\"allowed_mentions\":{\"parse\":[]},\"flags\":4}"
+}
+
+priv fn config(h: Webhook, action: Action, text: str) -> str fails { Rejected } {
+    let root = base(h)?
+    let (method, url) = match action {
+        .Create => ("POST", "${root}?wait=true"),
+        .Edit(id) => {
+            if !snow(id) { fail Rejected {} }
+            ("PATCH", "${root}/messages/${id}")
+        },
+    }
+    let data = payload(text)?.replace("\\", "\\\\").replace("\"", "\\\"")
+    "url = \"${url}\"\nrequest = \"${method}\"\nheader = \"Content-Type: application/json\"\ndata-raw = \"${data}\"\n"
+}
+
+fn parse(raw: str) -> Response fails { Rejected } {
+    let fields = raw.split("\n__DISCLOT_HTTP__")
+    if fields.len() != 3 { fail Rejected {} }
+    let code = std.num.parse_u64(fields[1]) ?? 0
+    Response { status: code, body: fields[0].clone(), retry: fields[2].clone() }
+}
+
+priv fn exchange(input: str) -> Response needs { std.sys.Process } fails { Rejected, std.sys.IoError } {
+    let cmd = std.sys.command("/usr/bin/env")
+    for a in ["-i", "/usr/bin/curl", "-q", "-s", "--globoff", "--proto", "=https", "--max-redirs", "0", "--connect-timeout", "5", "--max-time", "15", "--max-filesize", "4194304", "-w", "\\n__DISCLOT_HTTP__%{http_code}\\n__DISCLOT_HTTP__%header{retry-after}", "-K", "-"] {
+        std.sys.arg(mut cmd, a)
+    }
+    std.sys.timeout(mut cmd, 20000000000)
+    let child = std.sys.spawn_stdin(cmd)?
+    let ok = try { child.write_all(input)?; true } catch { std.sys.IoError { .. } => false }
+    if !ok {
+        std.sys.PipeChild.abort(move child)
+        fail Rejected {}
+    }
+    let out = std.sys.PipeChild.close(move child)?
+    let success = match out.status { .Code { code } => code == 0, _ => false }
+    if out.timed_out || !success { fail Rejected {} }
+    parse(out.stdout)?
+}
+
+pub fn github(path: str) -> str needs { std.sys.Process } fails { Rejected, std.sys.IoError } {
+    if !path.starts_with("/repos/") { fail Rejected {} }
+    for i in 0..path.len() {
+        let b = path.byte(i)
+        if b < 33 || b > 126 || b == '"' || b == '\\' { fail Rejected {} }
+    }
+    let response = exchange("url = \"https://api.github.com${path}\"\n")?
+    if response.status != 200 { fail Rejected {} }
+    response.body.clone()
+}
+
+fn delay(r: Response, attempt: u64) -> i64 fails { Rejected, std.json.Bad } {
+    if attempt >= 2 || !(r.status == 429 || r.status >= 500 && r.status < 600) { fail Rejected {} }
+    let seconds = if !r.retry.is_empty() {
+        std.num.parse_f64(r.retry) ?? -1.0
+    } else if r.status == 429 {
+        std.json.Cursor.new(r.body).field("retry_after")?.as_f64()?
+    } else { 0.0 }
+    if !(seconds >= 0.0 && seconds <= 30.0) { fail Rejected {} }
+    let ms = (seconds * 1000.0).ceil().to_i64()
+    let backoff = if attempt == 0 { 1000i64 } else { 2000i64 }
+    if ms > backoff { ms } else { backoff }
+}
+
+fn check(h: Webhook, r: Response, verify: bool) -> Message fails { Rejected, std.json.Bad } {
+    if r.status != 200 { fail Rejected {} }
+    let c = std.json.Cursor.new(r.body)
+    let id = c.field("id")?.as_str()?
+    let channel = c.field("channel_id")?.as_str()?
+    if !snow(id) || channel != h.channel { fail Rejected {} }
+    if verify && (id != h.id || c.field("guild_id")?.as_str()? != h.guild || c.field("type")?.as_u64()? != 1) {
+        fail Rejected {}
+    }
+    Message { id, channel }
+}
+
+pub fn send(h: Webhook, action: Action, content: str) -> Message needs { std.sys.Process, std.sys.Clock } fails { Rejected, std.sys.IoError, std.json.Bad } {
+    perform(h, action, content, { input, _ => exchange(input)? })?
+}
+
+priv fn perform(h: Webhook, action: Action, content: str,
+    http: (str, u64) -> Response fails E)
+    -> Message needs { std.sys.Clock } fails { Rejected, std.json.Bad, E } {
+    let input = config(h, action, content)?
+    let root = base(h)?
+    for attempt in 0..3 {
+        let preflight = http("url = \"${root}\"\n", 0)?
+        if preflight.status == 200 {
+            let _ = check(h, preflight, true)?
+            break
+        }
+        std.sys.Clock.sleep(std.time.millis(delay(preflight, attempt)?))
+    }
+    for i in 0..3 {
+        let r = http(input, i+1)?
+        if r.status == 200 {
+            let msg = check(h, r, false)?
+            if action is .Edit(id) {
+                if id != msg.id { fail Rejected {} }
+            }
+            return move msg
+        }
+        std.sys.Clock.sleep(std.time.millis(delay(r, i)?))
+    }
+    fail Rejected {}
+}

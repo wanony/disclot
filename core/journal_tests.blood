@@ -1,0 +1,93 @@
+namespace dashboard
+
+fn fixture_state() -> State {
+    State { ready: false, scope: "fixture", cursors: [], receipts: [], boards: [], tested: false }
+}
+
+fn pipeline(id: u64, status: str) -> Item {
+    Item { source: "ci", project: "Rollout", key: "${id}", at: "2026-12-30T00:00:00Z",
+        detail: "", link: "https://github.com/wanony/rollout-tcg", status: status.clone() }
+}
+
+fn routes_for_test() -> Vec<Route> {
+    [Route { project: "Rollout", topic: "pipelines", destination: "preview" },
+     Route { project: "global", topic: "live-feed", destination: "preview" }]
+}
+
+test "silent baseline and durable dedup across restarts" {
+    provide { std.sys.MemFs } {
+        let rows: Vec<Item> = [pipeline(1, "queued")]
+        let state = fixture_state()
+        assert plan(rows, routes_for_test(), state, false, true).is_empty()
+        advance(mut state, rows)
+        save("state", state)?
+        let restored = load("state", "fixture")?
+        assert plan(rows, routes_for_test(), restored, false, true).is_empty()
+        let updated: Vec<Item> = [pipeline(1, "failure")]
+        assert plan(updated, routes_for_test(), restored, false, true).len() == 1
+        advance(mut restored, updated)
+        assert plan(updated, routes_for_test(), restored, false, true).is_empty()
+    }
+}
+
+test "bounded catchup and latest only preview" {
+    let rows: Vec<Item> = []
+    for i in 0..10 { rows.push(pipeline(i, "success")) }
+    let state = fixture_state()
+    state.ready = true
+    assert plan(rows, routes_for_test(), state, false, true).len() == 5
+    assert plan(rows, routes_for_test(), state, true, true).len() == 1
+}
+
+test "invalid route or source rejected" {
+    let routes = routes_for_test()
+    validate(routes)?
+    routes.push(Route { project: "SENTINEL", topic: "dashboard", destination: "private" })
+    let ok = try { validate(routes)?; true } catch { disclot.Rejected {} => false }
+    assert !ok
+    let raw = r#"{"id":1,"draft":false,"prerelease":false,"tag_name":"v1.2.3@everyone","published_at":"2026-12-30T00:00:00Z"}"#
+    let accepted = try {
+        let _ = github_item("release", std.json.Cursor.new(raw))?
+        true
+    } catch { disclot.Rejected {} => false, _ => ? }
+    assert !accepted
+}
+
+test "agent projection omits prompts and rejects unsafe links" {
+    let raw = r#"{"threadId":"mcp:aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","latestRunId":"run:thread:mcp%3Aaaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa:ordinal:1","link":"https://app.t3.codes/threads/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb/mcp%3Aaaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","updatedAt":"2026-12-30T00:00:00Z","status":"running","waitingForInput":true,"model":"SENTINEL","title":"@everyone SENTINEL"}"#
+    let e = agent(std.json.Cursor.new(raw))?
+    assert !line(e, false).contains("SENTINEL")
+    assert line(e, true).contains("needs input")
+    assert !line(e, true).contains("aaaa")
+    let bad = raw.replace("app.t3.codes", "app.t3.codes@evil.invalid")
+    let ok = try { let _ = agent(std.json.Cursor.new(bad))?; true } catch { disclot.Rejected {} => false, _ => ? }
+    assert !ok
+}
+
+test "dashboard and partial delivery receipts" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null, std.sys.Process.Test, std.sys.Clock.Fixed } {
+        let state = fixture_state()
+        state.ready = true
+        let routes = routes_for_test()
+        routes.push(Route { project: "Rollout", topic: "dashboard", destination: "summary" })
+        let posts = plan([pipeline(1, "failure")], routes, state, false, true)
+        assert posts.len() == 2
+        state.receipts.push(posts[0].identity.clone())
+        dispatch(posts, [], mut state, "state", false)?
+        let restored = load("state", "fixture")?
+        assert restored.receipts.len() == 2
+        assert restored.boards.len() == 1
+        dispatch(posts, [], mut restored, "state", false)?
+        assert restored.receipts.len() == 2
+    }
+}
+
+test "live scope requires owner attestation and excludes secrets" {
+    let bindings: Vec<Binding> = [Binding { destination: "preview", guild: "111111111111111111",
+        channel: "222222222222222222", id: "333333333333333333", token: "SENTINEL", owner_only_verified: true }]
+    let routes = routes_for_test()
+    assert !scope_for(routes, bindings)?.contains("SENTINEL")
+    bindings[0].owner_only_verified = false
+    assert (scope_for(routes, bindings) ?? "") == ""
+    assert (scope_for(routes, []) ?? "") == ""
+}
